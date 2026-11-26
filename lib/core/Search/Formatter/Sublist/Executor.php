@@ -155,10 +155,10 @@ class Executor
                                     }
                                 } else {
                                     if (self::checkFieldIsAvailable($field, $row)) {
-                                        $this->reverseMapping[$i][0][] = [
+                                        $this->addReverseMapping($i, [
                                             'value' => $valueExtractor($row[$field]),
                                             'target_field' => $arguments['field'],
-                                        ];
+                                        ]);
                                     }
                                 }
                             }
@@ -166,10 +166,10 @@ class Executor
                     } elseif ($type == 'root') {
                         foreach ($this->root_data as $i => $row) {
                             if (self::checkFieldIsAvailable($field, $row)) {
-                                $this->reverseMapping[$i][0][] = [
+                                $this->addReverseMapping($i, [
                                     'value' => $valueExtractor($row[$field]),
                                     'target_field' => $arguments['field'],
-                                ];
+                                ]);
                             }
                         }
                     } else {
@@ -199,6 +199,41 @@ class Executor
         TikiLib::lib('parser')->parse_wiki_argvariable($body);
 
         return $body;
+    }
+
+    /**
+     * Attach a filter value to the parent rows it selects.
+     * A multiple parent stores several rows under one outer index, and a $root
+     * or ancestor value belongs to every one of those rows. A multiple ancestor
+     * above that parent flattens the list, so the index no longer matches.
+     */
+    private function addReverseMapping(int $groupIndex, array $map): void
+    {
+        $indexes = [0];
+        $parent = $this->record->getParent();
+        $rows = $this->data[$groupIndex] ?? null;
+        if ($parent && $parent->isMultiple() && is_array($rows) && array_is_list($rows)) {
+            $flattened = false;
+            for ($ancestor = $parent->getParent(); $ancestor; $ancestor = $ancestor->getParent()) {
+                if ($ancestor->isMultiple()) {
+                    $flattened = true;
+                    break;
+                }
+            }
+            if (! $flattened) {
+                $indexes = [];
+                foreach ($rows as $index => $row) {
+                    if (! is_array($row) && ! $row instanceof ArrayObject) {
+                        $indexes = [0];
+                        break;
+                    }
+                    $indexes[] = $index;
+                }
+            }
+        }
+        foreach ($indexes as $index) {
+            $this->reverseMapping[$groupIndex][$index][] = $map;
+        }
     }
 
     protected function performSearch(string $body)
