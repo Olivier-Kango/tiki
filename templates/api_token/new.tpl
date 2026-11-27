@@ -5,7 +5,7 @@
 {/block}
 
 {block name="content"}
-    <form method="post" action="{service controller=api_token action=create}">
+    <form method="post" action="{service controller=api_token action=create}" class="ajax-reuse-modal">
         {ticket}
         <div class="mb-3 row">
             <label class="col-form-label col-sm-2">
