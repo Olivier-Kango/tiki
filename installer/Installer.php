@@ -39,6 +39,7 @@ class Installer extends TikiDb_Bridge implements SplSubject
 
     public $useInnoDB = true;
     public $autoRegister = false;
+    public $deleteUnsupportedMailQueue = false;
 
     private function __construct()
     {
