@@ -189,10 +189,18 @@ class Services_Calendar_Controller extends Services_Calendar_BaseController
                 $start->setTimezone($timezone);
                 $end->setTimezone($timezone);
             } else {
-                $start->setTimezone(new DateTimeZone('UTC'));
-                $end->setTimezone(new DateTimeZone('UTC'));
-                $start->setTime(0, 0);
-                $end->setTime(0, 0);
+                // An all-day value stored as UTC midnight already is that calendar date.
+                // Any other instant, such as midnight in a positive offset, falls on the
+                // previous UTC day, so take the dates in the display timezone instead.
+                $utcStart = (clone $start)->setTimezone(new DateTimeZone('UTC'));
+                $dayZone = $utcStart->format('His') === '000000' ? new DateTimeZone('UTC') : $timezone;
+                $start->setTimezone($dayZone)->setTime(0, 0);
+                $end->setTimezone($dayZone)->setTime(0, 0);
+                // Tiki stores the last day of an all-day event, EventCalendar expects the exclusive day after it.
+                if ($end < $start) {
+                    $end = clone $start;
+                }
+                $end->modify('+1 day');
             }
 
             $events[] = [
@@ -215,8 +223,9 @@ class Services_Calendar_Controller extends Services_Calendar_BaseController
                 ],
                 'url'         => $url,
                 'allDay'      => $allDay,
-                'start'       => $start->format(DATE_ATOM),
-                'end'         => $end->format(DATE_ATOM),
+                // All-day dates are sent without an offset: EventCalendar converts offset dates to the browser timezone.
+                'start'       => $start->format($allDay ? 'Y-m-d' : DATE_ATOM),
+                'end'         => $end->format($allDay ? 'Y-m-d' : DATE_ATOM),
                 'editable'    => $event['perms']->change_events,
                 'backgroundColor'       => '#' . $calendars[$event['calendarId']]['custombgcolor'],
                 'textColor'   => '#' . $calendars[$event['calendarId']]['customfgcolor'],
@@ -435,10 +444,17 @@ class Services_Calendar_Controller extends Services_Calendar_BaseController
                         $end = $this->parsePrefillDateTime($prefillEnd, $prefillTimezone);
                         if (! is_null($end)) {
                             // convert exclusive all-day selection end to inclusive end
-                            if ($prefillAllDay !== false && $this->isPrefillStartOfDay($prefillEnd, $prefillTimezone)) {
+                            if ($prefillAllDay && $this->isPrefillStartOfDay($prefillEnd, $prefillTimezone)) {
+                                // Midnight of the last day, not 23:59:59: all-day dates are read in the display
+                                // timezone on save, where 23:59:59 of a browser behind it is already the next day.
+                                $end = (new DateTimeImmutable('@' . $end))
+                                    ->setTimezone(new DateTimeZone($prefillTimezone))
+                                    ->modify('-1 day')
+                                    ->getTimestamp();
+                            } elseif ($prefillAllDay !== false && $this->isPrefillStartOfDay($prefillEnd, $prefillTimezone)) {
                                 $end -= 1;
                             }
-                            if ($end <= $start) {
+                            if ($end < $start || ($end == $start && ! $prefillAllDay)) {
                                 $duration = 60 * 60;
                                 $end = $start + $duration;
                             } else {
@@ -512,15 +528,20 @@ class Services_Calendar_Controller extends Services_Calendar_BaseController
         } else {
             $recurrence = new CalRecurrence();
 
-            $dayValue = strtoupper(substr($dateNow->date->format('D'), 0, 2));
+            // Converting an existing event must anchor the rule on that event, not on today.
+            if ($calitemId) {
+                $anchor = new DateTime('@' . (int) $calitem['start']);
+                $anchor->setTimezone(new DateTimeZone('UTC'));
+            } else {
+                $anchor = $dateNow->date;
+            }
+            $dayValue = strtoupper(substr($anchor->format('D'), 0, 2));
             $recurrence->setDaily(true);
             $recurrence->setWeekdays($dayValue);
-            $recurrence->setDayOfMonth($dateNow->date->format('j'));
+            $recurrence->setDayOfMonth($anchor->format('j'));
             $monthlyValue = "1{$dayValue}";
             $recurrence->setMonthlyWeekdayValue($monthlyValue);
-            $recurrence->setDateOfYear(
-                $dateNow->date->format('m') . $dateNow->date->format('d')
-            );
+            $recurrence->setDateOfYear($anchor->format('md'));
             $recurrence->setStartPeriod(TikiDate::getStartDay($calitem['start'], 'UTC'));
 
             $recurrence = $recurrence->toArray();
@@ -923,7 +944,7 @@ class Services_Calendar_Controller extends Services_Calendar_BaseController
 
         if (! $impossibleDates) {
             if ($input->recurrent->int() && $input->affect->word() !== 'event') {
-                $calRecurrence = $this->createRecurrenceFromInput($input);
+                $calRecurrence = $this->createRecurrenceFromInput($input, $calitem);
 
                 $client = new \Tiki\SabreDav\CaldavClient();
                 $client->saveRecurringCalendarObject($calRecurrence, $input->affect->word() === 'all');
@@ -1007,13 +1028,15 @@ class Services_Calendar_Controller extends Services_Calendar_BaseController
      * Takes the input from edit_item form and returns a CalRecurrence object
      *
      * @param JitFilter   $input
+     * @param array       $calitem already loaded event, used so a converted event stays occurrence 1
      *
      * @return CalRecurrence
      */
-    protected function createRecurrenceFromInput(JitFilter $input): CalRecurrence
+    protected function createRecurrenceFromInput(JitFilter $input, array $calitem = []): CalRecurrence
     {
-        $calitem = $input->asArray('calitem');
-        $calitem = $this->convertCalitemTimes($calitem, $input);
+        $submitted = $input->asArray('calitem');
+        $submitted['calitemId'] = $calitem['calitemId'] ?? $input->calitemId->int();
+        $calitem = $this->convertCalitemTimes($submitted, $input);
         $calitem = $this->processParticipants($calitem);
         $recurrence = parent::createRecurrenceFromInput($input);
         $recurrence->setCalendarId($calitem['calendarId']);

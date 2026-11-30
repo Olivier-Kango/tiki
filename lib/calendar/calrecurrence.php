@@ -312,7 +312,7 @@ class CalRecurrence extends TikiLib
             }
         }
         $invalidDaysOfMonth = array_filter(explode(',', $this->getDayOfMonth() ?? ''), function ($d) {
-            return $d > 31 || $d < 1;
+            return ($d > 31 || $d < 1) && $d != -1;
         });
         if (
             ($this->isWeekly() && empty($weekdays))
@@ -533,6 +533,7 @@ class CalRecurrence extends TikiLib
         $dstTimezone = $this->getRecurenceDstTimezone() ? new DateTimeZone($this->getRecurenceDstTimezone()) : $vcalendar->VEVENT->DTSTART->getDateTime()->getTimezone();
         $expanded = $vcalendar->expand(DateTime::createFromFormat('U', $start), DateTime::createFromFormat('U', $end), $dstTimezone);
         $tx = TikiDb::get()->begin();
+        $replacedInitial = false;
         foreach ($expanded->VEVENT as $vevent) {
             $data = [
                 'calendarId'   => $this->getCalendarId(),
@@ -561,21 +562,17 @@ class CalRecurrence extends TikiLib
             ];
 
             $initial = $this->getInitialItem();
-            $diff = array_diff($data, $initial);
-            unset($diff['recurrenceId']);
-            if (empty($initial['lang'])) {
-                // manually created items seem to have lang == ''
-                unset($diff['lang']);
+            $initialId = (int) ($initial['calitemId'] ?? 0);
+            if ($initialId > 0 && ! $replacedInitial) {
+                // The event that was converted into this series is occurrence 1, not an extra row.
+                if (! empty($initial['created'])) {
+                    $data['created'] = $initial['created'];
+                }
+                $calendarlib->set_item($user, $initialId, $data, [], true);
+                $replacedInitial = true;
+                continue;
             }
-
-            if (! empty($diff)) {
-                // different event, add a new one
-                $calendarlib->set_item($user, null, $data, [], true);
-            } else {
-                // original event, update the recurrence id
-                $initial['recurrenceId'] = $this->getId();
-                $calendarlib->set_item($user, $initial['calitemId'], $initial);
-            }
+            $calendarlib->set_item($user, null, $data, [], true);
         }
         $tx->commit();
     }
@@ -944,7 +941,9 @@ class CalRecurrence extends TikiLib
                 $result[] = "_monthlyFirstlastWeekdayValue";
             } else {
                 $days = explode(',', $this->getDayOfMonth());
-                if (! in_array(TikiLib::date_format2('j', $evt['start']), $days)) {
+                $day = TikiLib::date_format2('j', $evt['start']);
+                $isLastDay = $day == TikiLib::date_format2('t', $evt['start']);
+                if (! in_array($day, $days) && ! ($isLastDay && in_array('-1', $days))) {
                     $result[] = "_dayOfMonth";
                 }
             }
@@ -1145,6 +1144,10 @@ class CalRecurrence extends TikiLib
 
         $vcalendar = new Sabre\VObject\Component\VCalendar();
         $vevent = $vcalendar->add('VEVENT', $data);
+        $initialItem = $this->getInitialItem();
+        if (! empty($initialItem['calitemId'])) {
+            $vevent->{'X-Tiki-Initial-Item-Id'} = (int) $initialItem['calitemId'];
+        }
 
         if (! empty($organizers) && ! empty($participants)) {
             foreach ($organizers as $user) {

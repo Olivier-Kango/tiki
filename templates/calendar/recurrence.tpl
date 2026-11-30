@@ -116,6 +116,9 @@
                                             {if $k lt 10}0{/if}{$k}
                                         </option>
                                     {/for}
+                                    <option value="-1" {if in_array('-1', $recurrence.dayOfMonth)} selected="selected" {/if} >
+                                        {tr}Last day{/tr}
+                                    </option>
                                 </select>
                                 <span class="input-group-text">{tr}of the month{/tr}</span>
                             </div>

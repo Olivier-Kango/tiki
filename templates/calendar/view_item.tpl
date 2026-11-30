@@ -73,7 +73,7 @@
                     {tr _0=$recurrence.months}Every %0 months{/tr}
                 {/if}<br>
                 {if $recurrence.monthlyType eq 'date'}
-                    {tr}Each{/tr} {$recurrence.dayOfMonth|join:', '} {tr}of the month{/tr}
+                    {tr}Each{/tr} {foreach $recurrence.dayOfMonth as $day}{if $day eq '-1'}{tr}last day{/tr}{else}{$day}{/if}{if not $day@last}, {/if}{/foreach} {tr}of the month{/tr}
                 {elseif $recurrence.monthlyType eq 'firstlastweekday'}
                     {tr}Every{/tr}
                     {if $recurrence.monthlyFirstlastWeekdayValue == 1}

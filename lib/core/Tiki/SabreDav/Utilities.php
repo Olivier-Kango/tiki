@@ -381,6 +381,17 @@ class Utilities
         if (isset($component->{'X-Tiki-UpdateManuallyChangedEvents'})) {
             $result['updateManuallyChangedEvents'] = intval($convertToString($component->{'X-Tiki-UpdateManuallyChangedEvents'}));
         }
+        // The edited event id has to travel with the iCalendar object. CalDAV rebuilds CalRecurrence
+        // from the VEVENT, so the in-memory initial item would otherwise be lost and saved again as a duplicate.
+        if (isset($component->{'X-Tiki-Initial-Item-Id'})) {
+            $initialItemId = intval($convertToString($component->{'X-Tiki-Initial-Item-Id'}));
+            if ($initialItemId > 0 && $rec) {
+                $initialItem = TikiLib::lib('calendar')->get_item($initialItemId);
+                if ($initialItem) {
+                    $rec->setInitialItem($initialItem);
+                }
+            }
+        }
         if (isset($component->{'X-Tiki-HideParticipants'})) {
             $result['hideParticipants'] = intval($convertToString($component->{'X-Tiki-HideParticipants'}));
         }

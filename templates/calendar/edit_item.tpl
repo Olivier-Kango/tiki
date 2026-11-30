@@ -140,7 +140,7 @@
                     <div class="col-sm-9">
                         <select name="recurrenceDstTimezone" class="form-control">
                             {foreach from=$timezones key=k item=tz}
-                                <option value="{$tz}" {if $recurrence.recurrenceDstTimezone && $recurrence.recurrenceDstTimezone eq $tz} selected="selected" {else}{if $displayTimezone eq $tz} selected="selected" {/if}{/if}>
+                                <option value="{$tz}"{if ($recurrence.recurrenceDstTimezone && $recurrence.recurrenceDstTimezone eq $tz) || (! $recurrence.recurrenceDstTimezone && $displayTimezone eq $tz)} selected="selected"{/if}>
                                     {$tz}
                                 </option>
                             {/foreach}
@@ -158,7 +158,7 @@
 
             <div class="row mt-md-3 mb-3 date">
                 <label class="col-form-label col-sm-3">{if $recurrence.id gt 0}{tr}This occurrence (Start - End){/tr}{else}{tr}Start - End{/tr}{/if}</label>
-                <div class="col-sm-7 start">
+                <div class="col-sm-7 start" data-initial-start="{$calitem.start|escape}">
                     {if $calitem.allday}
                         {$showtime="n"}
                     {else}
