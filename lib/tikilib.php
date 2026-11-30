@@ -4,6 +4,14 @@
 //
 // All Rights Reserved. See copyright.txt for details and a complete list of authors.
 // Licensed under the GNU LESSER GENERAL PUBLIC LICENSE. See license.txt for details.
+use League\CommonMark\Environment\Environment;
+use League\CommonMark\Extension\CommonMark\CommonMarkCoreExtension;
+use League\CommonMark\Extension\CommonMark\Node\Block\FencedCode;
+use League\CommonMark\Extension\CommonMark\Node\Block\IndentedCode;
+use League\CommonMark\Extension\Table\Table;
+use League\CommonMark\Extension\Table\TableExtension;
+use League\CommonMark\Node\NodeIterator;
+use League\CommonMark\Parser\MarkdownParser;
 use Tiki\File\DiagramHelper;
 use Tiki\TikiDb\PdoDb;
 use Tiki\Lib\Wiki\ConvertToTiki9;
@@ -2889,40 +2897,41 @@ class TikiLib extends TikiDb_Bridge
     {
         global $prefs, $tikilib;
 
-        if ($isMarkdown || preg_match('~\{syntax\b(?=[^}]*\btype\s*=\s*(?:["\']?markdown["\']?)(?:\s|}|$))[^}]*\}~i', $data)) {
-             return $data;
-        }
+        $isMarkdown = $isMarkdown || preg_match('~\{syntax\b(?=[^}]*\btype\s*=\s*(?:["\']?markdown["\']?)(?:\s|}|$))[^}]*\}~i', $data);
 
-        preg_match_all('/\[(([^|\]]+)(\|([^|\]]+))?)\]/', $data, $matches);
+        // Shorten the Tiki links with the same label, but not in markdown: it would change the code too
+        if (! $isMarkdown) {
+            preg_match_all('/\[(([^|\]]+)(\|([^|\]]+))?)\]/', $data, $matches);
 
-        $counter = count($matches[0]);
-        for ($i = 0; $i < $counter; $i++) {
-            $label = ! empty($matches[3][$i]) ? ltrim($matches[3][$i], '|') : '';
-            if (! empty($label) && $matches[2][$i] == $label) {
-                $data = str_replace($matches[0][$i], '[' . $matches[2][$i] . ']', $data);
-            }
+            $counter = count($matches[0]);
+            for ($i = 0; $i < $counter; $i++) {
+                $label = ! empty($matches[3][$i]) ? ltrim($matches[3][$i], '|') : '';
+                if (! empty($label) && $matches[2][$i] == $label) {
+                    $data = str_replace($matches[0][$i], '[' . $matches[2][$i] . ']', $data);
+                }
 
-            // Check if link part is valid url
-            if (filter_var($matches[2][$i], FILTER_VALIDATE_URL) === false) {
-                continue;
-            }
+                // Check if link part is valid url
+                if (filter_var($matches[2][$i], FILTER_VALIDATE_URL) === false) {
+                    continue;
+                }
 
-            // Check if url matches tiki instance links
-            if ($this->getMatchBaseUrlSchema($matches[2][$i]) && $matches[2][$i] == $matches[4][$i]) {
-                $newLink = '[' . $matches[2][$i] . ']';
-                $data = str_replace($matches[0][$i], $newLink, $data);
-            }
-        }
-
-        preg_match_all('/\(\((([^|)]+)(\|([^|)]+))?)\)\)/', $data, $matches);
-
-        $counter = count($matches[0]);
-        for ($i = 0; $i < $counter; $i++) {
-            if ($matches[0][$i]) {
-                $linkArray = explode('|', trim($matches[0][$i], '(())'));
-                if (count($linkArray) == 2 && $linkArray[0] == $linkArray[1]) {
-                    $newLink = '((' . $linkArray[0] . '))';
+                // Check if url matches tiki instance links
+                if ($this->getMatchBaseUrlSchema($matches[2][$i]) && $matches[2][$i] == $matches[4][$i]) {
+                    $newLink = '[' . $matches[2][$i] . ']';
                     $data = str_replace($matches[0][$i], $newLink, $data);
+                }
+            }
+
+            preg_match_all('/\(\((([^|)]+)(\|([^|)]+))?)\)\)/', $data, $matches);
+
+            $counter = count($matches[0]);
+            for ($i = 0; $i < $counter; $i++) {
+                if ($matches[0][$i]) {
+                    $linkArray = explode('|', trim($matches[0][$i], '(())'));
+                    if (count($linkArray) == 2 && $linkArray[0] == $linkArray[1]) {
+                        $newLink = '((' . $linkArray[0] . '))';
+                        $data = str_replace($matches[0][$i], $newLink, $data);
+                    }
                 }
             }
         }
@@ -2932,6 +2941,7 @@ class TikiLib extends TikiDb_Bridge
         }
 
         $notification = false;
+        $original = $data;
 
         $from = 0;
         $to = strlen($data);
@@ -2968,6 +2978,14 @@ class TikiLib extends TikiDb_Bridge
             $key = "§" . md5($tikilib->genPass()) . "§" ;
             $replace[$key] = $pluginBody;
             $data = str_replace($pluginBody, $key, $data);
+        }
+
+        if ($isMarkdown) {
+            $data = $this->convertMarkdownLinks($data, $replace, $notification);
+            if ($data === null) {
+                // A regex failed, on a very large page for example
+                return $original;
+            }
         }
 
         // Detect tiki internal links
@@ -3050,18 +3068,126 @@ class TikiLib extends TikiDb_Bridge
             }
         }
 
-        // Run twice to restore markers inside wiki plugins
-        for ($i = 0; $i < 2; $i++) {
-            foreach ($replace as $key => $body) {
-                $data = str_replace($key, $body, $data);
-            }
-        }
+        // Masked parts can contain other ones, so repeat until all are restored
+        do {
+            $masked = $data;
+            $data = strtr($masked, $replace);
+        } while ($data !== $masked);
 
         if ($notification) {
             Feedback::note(tr('Tiki links converted to relative links'));
         }
 
         return $data;
+    }
+
+    /**
+     * Convert the same-site links of a markdown text: a link to a wiki page becomes ((Page|label)), so it gets
+     * backlinks and follows page renames. Other links and images stay markdown, with a relative URL.
+     * Links that stay markdown and code are masked, as Tiki link syntax inside them would break them.
+     *
+     * @return string|null Null if a regex failed
+     */
+    private function convertMarkdownLinks(string $data, array &$replace, bool &$notification): ?string
+    {
+        $mask = function (string $text) use (&$replace): string {
+            // Numbered, as genPass() can give the same value twice on a page with many links
+            $key = '§' . md5($this->genPass() . count($replace)) . '§';
+            $replace[$key] = $text;
+            return $key;
+        };
+        // Inline code, which can go over several lines of a paragraph
+        $code = ['/(?<!`)(`+)(?!`)(?:(?!\r?\n\h*\r?\n).)*?(?<!`)\1(?!`)/s' => fn($match) => $mask($match[0])];
+        // [label](url), only with a plain label: the markdown editor does not support another one in a Tiki link
+        $pageLinks = ['/([!\\\\]?)\[([^\[\]()|*_~`<@#\/\\\\§\r\n]+)\]\((https?:\/\/[^\s<>()]+)\)/u' => function ($match) use (&$notification) {
+            [$path, $anchor] = explode('#', (string) $this->getSameSitePath($match[3]), 2) + [1 => ''];
+            $page = $this->getPageByPath($path);
+            if ($match[1] !== '' || $page === null) {
+                return $match[0];
+            }
+            $notification = true;
+            return '((' . $page . ($anchor === '' ? '' : '|#' . $anchor) . '|' . $match[2] . '))';
+        }];
+        $otherLinks = [
+            // The URL of [text](url) and ![alt](url)
+            '/\]\(\s*<?\Khttps?:\/\/[^\s<>)]+/' => function ($match) use ($mask, &$notification) {
+                $path = $this->getSameSitePath($match[0]);
+                if ($path === null) {
+                    return $mask($match[0]);
+                }
+                $notification = true;
+                return $mask('./' . $path);
+            },
+            // The text of [text](url), which can hold an image: [![alt](image)](url)
+            '/\[(?:[^\[\]]|\[[^\[\]]*\])*\](?=\()/' => fn($match) => $mask($match[0]),
+        ];
+
+        $lines = preg_split('/(?<=\n)/', $data);
+        // From the last one, to keep the line numbers of the others
+        foreach (array_reverse($this->getMarkdownBlocks($data)) as $block) {
+            $start = $block->getStartLine() - 1;
+            $length = $block->getEndLine() - $start;
+            $text = implode('', array_slice($lines, $start, $length));
+            // In a table, the | of ((Page|label)) would split the cell
+            $text = $block instanceof Table ? preg_replace_callback_array($code + $otherLinks, $text) : $mask($text);
+            if ($text === null) {
+                return null;
+            }
+            array_splice($lines, $start, $length, $text);
+        }
+
+        return preg_replace_callback_array($code + $pageLinks + $otherLinks, implode('', $lines));
+    }
+
+    /**
+     * Return the code blocks and tables of a markdown text
+     */
+    private function getMarkdownBlocks(string $data): array
+    {
+        $environment = new Environment();
+        $environment->addExtension(new CommonMarkCoreExtension());
+        $environment->addExtension(new TableExtension());
+        $document = (new MarkdownParser($environment))->parse(mb_convert_encoding($data, 'UTF-8', 'UTF-8'));
+
+        return array_filter(
+            iterator_to_array($document->iterator(NodeIterator::FLAG_BLOCKS_ONLY), false),
+            fn($node) => $node instanceof FencedCode || $node instanceof IndentedCode || $node instanceof Table
+        );
+    }
+
+    /**
+     * Return the wiki page of a relative path like Page-slug or tiki-index.php?page=Page, the way Tiki routes it
+     *
+     * @return string|null Null if there is no such page, or if its name can't be used in a wiki link
+     */
+    private function getPageByPath(string $path): ?string
+    {
+        global $page_regex;
+
+        $path = preg_replace('/^tiki-index\.php\?page=/', '', $path);
+        $slug = TikiLib::lib('wiki')->get_page_by_slug(urldecode($path));
+        // Not get_page_info(), it can return a page with a similar name
+        $page = (string) $this->table('tiki_pages')->fetchOne('pageName', ['pageName' => $slug]);
+
+        return preg_match("/^$page_regex$/", $page) ? $page : null;
+    }
+
+    /**
+     * Return the path of a URL of this Tiki, relative to its base URL
+     *
+     * @return string|null Null if the URL is on another site
+     */
+    private function getSameSitePath(string $url): ?string
+    {
+        global $base_url_http, $base_url_https;
+
+        foreach ([$base_url_http, $base_url_https] as $baseUrl) {
+            if ($baseUrl && str_starts_with($url, $baseUrl)) {
+                return substr($url, strlen($baseUrl));
+            }
+        }
+
+        return null;
     }
 
     /**

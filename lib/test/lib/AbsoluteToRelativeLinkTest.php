@@ -82,7 +82,8 @@ class AbsoluteToRelativeLinkTest extends TestCase
         $this->testReplaceInsidePlugins($baseUrl);
         $this->testOtherMarkups($baseUrl);
         $this->testMixMultipleLinks($baseUrl);
-        $this->testMarkdownExternalLink($base_url);
+        $this->testMarkdownLinks($baseUrl);
+        $this->testMarkdownCodeAndTikiLinks($baseUrl);
         $this->testUnescapedLinks($baseUrl);
         $this->testUnescapedLinksReplacement($baseUrl);
     }
@@ -185,12 +186,123 @@ class AbsoluteToRelativeLinkTest extends TestCase
      *
      * @param $baseUrl
      */
-    public function testMarkdownExternalLink($baseUrl): void
+    public function testMarkdownLinks($baseUrl): void
     {
         $tikilib = TikiLib::lib('tiki');
-        $data = "{syntax type=\"markdown\" editor=\"plain\"}\n* [Need a new service?](' . $baseUrl . 'DevNewServices)";
+        $syntax = "{syntax type=\"markdown\" editor=\"plain\"}\n";
+        $lookalike = rtrim($baseUrl, '/') . '.example.com/A';
+        $data = $syntax . "* [Need a new service?]({$baseUrl}DevNewServices)\n"
+            . "[Home]({$baseUrl}tiki-index.php?page=HomePage#top \"Title\") ![Logo]({$baseUrl}img/tiki/tikilogo.png)\n"
+            . "[![Badge]({$baseUrl}dl12)]({$baseUrl}DevNewServices) [{$baseUrl}DevNewServices]({$baseUrl}DevNewServices)\n"
+            . "[External](https://example.com/?u={$baseUrl}A) [Lookalike]({$lookalike}) [Site]({$baseUrl})";
+        $expected = $syntax . "* [Need a new service?](./DevNewServices)\n"
+            . "[Home](./tiki-index.php?page=HomePage#top \"Title\") ![Logo](./img/tiki/tikilogo.png)\n"
+            . "[![Badge](./dl12)](./DevNewServices) [{$baseUrl}DevNewServices](./DevNewServices)\n"
+            . "[External](https://example.com/?u={$baseUrl}A) [Lookalike]({$lookalike}) [Site](./)";
 
-        $this->assertSame($data, $tikilib->convertAbsoluteLinksToRelative($data));
+        $this->assertEquals($expected, $tikilib->convertAbsoluteLinksToRelative($data));
+    }
+
+    /**
+     * @dataProvider urlBases
+     * @param $baseUrl
+     */
+    public function testMarkdownPageLinks($baseUrl): void
+    {
+        global $prefs, $page_regex;
+        $prefs['wiki_url_scheme'] = 'dash';
+        $tikilib = TikiLib::lib('tiki');
+        $syntax = "{syntax type=\"markdown\" editor=\"plain\"}\n";
+        $name = 'Markdown Link Test';
+        $url = $baseUrl . 'Markdown-Link-Test';
+        $path = './Markdown-Link-Test';
+        $tikilib->create_page($name, 0, 'Test', $tikilib->now, '');
+
+        $converted = [
+            "* [See this]({$url}) and [that]({$baseUrl}tiki-index.php?page=Markdown+Link+Test)" => "* (({$name}|See this)) and (({$name}|that))",
+            "[label]({$baseUrl}tiki-index.php?page=markdown+link+test)" => "(({$name}|label))",
+            "((A|a)) [label]({$url}#top)" => "((A|a)) (({$name}|#top|label))",
+            "* a\n    * [label]({$url})" => "* a\n    * (({$name}|label))",
+            // These stay markdown: formatted label, title, badge, image, table, code, escaped, not a page
+            "[**bold**]({$url})" => "[**bold**]({$path})",
+            "[label]({$url} \"Title\")" => "[label]({$path} \"Title\")",
+            "[![badge]({$baseUrl}dl1)]({$url})" => "[![badge](./dl1)]({$path})",
+            "![image]({$url})" => "![image]({$path})",
+            "a | b\n---|---\n[label]({$url}) | `[a]({$url})`\n[label]({$url})" => "a | b\n---|---\n[label]({$path}) | `[a]({$url})`\n[label]({$path})",
+            "Text\n\n    [label]({$url})" => "Text\n\n    [label]({$url})",
+            "Not UTF-8 \xE9 [label]({$url})" => "Not UTF-8 \xE9 [label]({$url})",
+            "`[label]({$url})`" => "`[label]({$url})`",
+            "[`code`]({$url})" => "[`code`]({$path})",
+            "\\[label]({$url})" => "\\[label]({$path})",
+            "[item]({$baseUrl}item123) [other]({$url}?a=b)" => "[item](./item123) [other]({$path}?a=b)",
+            "[similar]({$baseUrl}Markdown_Link_Test)" => "[similar](./Markdown_Link_Test)",
+        ];
+        $results = [];
+        foreach (array_keys($converted) as $data) {
+            $results[$data] = substr($tikilib->convertAbsoluteLinksToRelative($syntax . $data . "\r\n"), strlen($syntax), -2);
+        }
+        // Not a page name that Tiki accepts in a wiki link
+        $page_regex = '[A-Z]+';
+        $notAllowed = $tikilib->convertAbsoluteLinksToRelative($syntax . "[label]({$url})");
+        $tikilib->remove_all_versions($name);
+
+        $this->assertEquals($converted, $results);
+        $this->assertEquals($syntax . "[label]({$path})", $notAllowed);
+    }
+
+    /**
+     * @dataProvider urlBases
+     * @param $baseUrl
+     */
+    public function testMarkdownCodeAndTikiLinks($baseUrl): void
+    {
+        $tikilib = TikiLib::lib('tiki');
+        $syntax = "{syntax type=\"markdown\" editor=\"plain\"}\n";
+        // Code is kept as it is
+        $code = "`[a]({$baseUrl}A)` ``{$baseUrl}A ` x`` `[x|x]` `a\n{$baseUrl}A`\n"
+            . "```js\nconst s =\n`hello`;\nfetch('{$baseUrl}A') // [a]({$baseUrl}A)\n```\n"
+            . "````\n```\n[a]({$baseUrl}A) {$baseUrl}A\n```\n````";
+        $codeInLink = "[`~np~x~/np~`]({$baseUrl}A)";
+        $expectedCodeInLink = '[`~np~x~/np~`](./A)';
+        $tikiLinks = "See {$baseUrl}A and [{$baseUrl}A|Label] or (({$baseUrl}A|Label))";
+        $expectedTikiLinks = 'See [A|A] and [A|Label] or ((A|Label))';
+        $unclosedFence = "```\n[a]({$baseUrl}A) {$baseUrl}A";
+
+        foreach (["\n", "\r\n"] as $newline) {
+            $data = str_replace("\n", $newline, $syntax . $code . "\n" . $codeInLink . "\n" . $tikiLinks . "\n" . $unclosedFence);
+            $expected = str_replace("\n", $newline, $syntax . $code . "\n" . $expectedCodeInLink . "\n" . $expectedTikiLinks . "\n" . $unclosedFence);
+            $this->assertEquals($expected, $tikilib->convertAbsoluteLinksToRelative($data));
+        }
+    }
+
+    /**
+     * @dataProvider urlBases
+     * @param $baseUrl
+     */
+    public function testMarkdownKeptWhenRegexFails($baseUrl): void
+    {
+        $syntax = "{syntax type=\"markdown\" editor=\"plain\"}\n";
+        $code = '`' . str_repeat('x', 1000);
+
+        foreach (["[a]({$baseUrl}A) {$code}", "[a]({$baseUrl}A)\n\na | b\n---|---\n{$code} | c"] as $data) {
+            $limit = ini_set('pcre.backtrack_limit', '100');
+            $converted = TikiLib::lib('tiki')->convertAbsoluteLinksToRelative($syntax . $data);
+            ini_set('pcre.backtrack_limit', $limit);
+
+            $this->assertEquals($syntax . $data, $converted);
+        }
+    }
+
+    /**
+     * @dataProvider urlBases
+     * @param $baseUrl
+     */
+    public function testMarkdownWithoutSyntaxPlugin($baseUrl): void
+    {
+        // The edit preview tells that the content is markdown instead
+        $converted = TikiLib::lib('tiki')->convertAbsoluteLinksToRelative("[a]({$baseUrl}A)", true);
+
+        $this->assertEquals('[a](./A)', $converted);
     }
 
     /**
