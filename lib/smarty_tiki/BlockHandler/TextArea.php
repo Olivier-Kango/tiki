@@ -436,8 +436,12 @@ class TextArea extends Base
             textareaValue = textareaValue.replace(/^\{syntax\s+[^}]+\}\r?\n/, "");
             $textarea.val(textareaValue);
         }
-        $textarea.closest("form").on("submit", function () {
+        // Again on formdata: later submit handlers, like the syntax highlighter one, can put back the text without {syntax}
+        $textarea.closest("form").on("submit formdata", function (event) {
             addSyntaxPlugin("' . $as_id . '", $(this), "' . $params['_syntax'] . '", "' . ($params['_wysiwyg'] === 'y' ? 'wysiwyg' : 'plain') . '");
+            if (event.type === "formdata") {
+                event.originalEvent.formData.set($textarea.attr("name"), $textarea.val());
+            }
             return true;
         });
     }());'
