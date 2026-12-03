@@ -370,6 +370,11 @@ class Services_Calendar_Controller extends Services_Calendar_BaseController
             $calendar = $this->calendarLib->get_calendar($calendarId);
             $title = tr('Calendar event : %0', $calitem['name']);
 
+            if ($calitem['allday'] && gmdate('His', $calitem['end']) === '235959') {
+                // all-day occurrences of older series end at 23:59:59 UTC instead of the UTC midnight of their last day
+                $calitem['end'] = TikiDate::getStartDay($calitem['end'], 'UTC');
+            }
+
             $start = new TikiDate();
             $start->setDate($calitem['start']);
             $start->setTZbyID($displayTimezone);
@@ -528,19 +533,19 @@ class Services_Calendar_Controller extends Services_Calendar_BaseController
         } else {
             $recurrence = new CalRecurrence();
 
-            // Converting an existing event must anchor the rule on that event, not on today.
-            if ($calitemId) {
-                $anchor = new DateTime('@' . (int) $calitem['start']);
-                $anchor->setTimezone(new DateTimeZone('UTC'));
-            } else {
-                $anchor = $dateNow->date;
-            }
+            // The rule is anchored on the event date, not on today. An all-day date stored as UTC midnight
+            // already is that date; any other start, e.g. a new event selected in the calendar, is a local time.
+            $anchor = new DateTime('@' . (int) $calitem['start']);
+            $isUtcDate = $calitem['allday'] && gmdate('His', (int) $calitem['start']) === '000000';
+            $anchor->setTimezone(new DateTimeZone($isUtcDate ? 'UTC' : $displayTimezone));
             $dayValue = strtoupper(substr($anchor->format('D'), 0, 2));
             $recurrence->setDaily(true);
             $recurrence->setWeekdays($dayValue);
             $recurrence->setDayOfMonth($anchor->format('j'));
-            $monthlyValue = "1{$dayValue}";
+            $monthlyValue = (int) ceil($anchor->format('j') / 7) . $dayValue;
             $recurrence->setMonthlyWeekdayValue($monthlyValue);
+            $recurrence->setYearlyWeekdayValue($monthlyValue);
+            $recurrence->setYearlyWeekMonth($anchor->format('n'));
             $recurrence->setDateOfYear($anchor->format('md'));
             $recurrence->setStartPeriod(TikiDate::getStartDay($calitem['start'], 'UTC'));
 

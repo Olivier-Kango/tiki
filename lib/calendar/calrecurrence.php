@@ -538,7 +538,7 @@ class CalRecurrence extends TikiLib
             $data = [
                 'calendarId'   => $this->getCalendarId(),
                 'start'        => $vevent->DTSTART->getDateTime()->getTimeStamp(),
-                'end'          => $vevent->DTEND->getDateTime()->getTimeStamp(),
+                'end'          => $this->getOccurrenceEnd($vevent),
                 'locationId'   => $this->getLocationId(),
                 'categoryId'   => $this->getCategoryId(),
                 'nlId'         => $this->getNlId(),
@@ -659,7 +659,7 @@ class CalRecurrence extends TikiLib
                 $data = [
                     'calendarId'   => $this->getCalendarId(),
                     'start'        => $vevent->DTSTART->getDateTime()->getTimeStamp(),
-                    'end'          => $vevent->DTEND->getDateTime()->getTimeStamp(),
+                    'end'          => $this->getOccurrenceEnd($vevent),
                     'locationId'   => $this->getLocationId(),
                     'categoryId'   => $this->getCategoryId(),
                     'nlId'         => $this->getNlId(),
@@ -701,7 +701,7 @@ class CalRecurrence extends TikiLib
                 }
                 if ($resetSchedule) {
                     $found['start'] = $new_start;
-                    $found['end'] = $vevent->DTEND->getDateTime()->getTimeStamp();
+                    $found['end'] = $this->getOccurrenceEnd($vevent);
                     if ($found['changed']) {
                         $found['recurrenceStart'] = $found['start'];
                     }
@@ -1711,6 +1711,23 @@ class CalRecurrence extends TikiLib
     public function getStartTimestamp(): int
     {
         return TikiDate::getStartDay($this->getStartPeriod(), 'UTC') + $this->getStartTimeOffset();
+    }
+
+    /**
+     * End of an expanded occurrence as stored in tiki_calendar_items.
+     *
+     * An expanded all-day occurrence lasts until 23:59:59 UTC of its last day, as the expansion skips zero-length
+     * occurrences. It is stored like a single all-day event, as the UTC midnight of its last day: 23:59:59 UTC is
+     * already the next day in timezones east of UTC.
+     */
+    private function getOccurrenceEnd(Sabre\VObject\Component\VEvent $vevent): int
+    {
+        $start = $vevent->DTSTART->getDateTime()->getTimeStamp();
+        $end = $vevent->DTEND->getDateTime()->getTimeStamp();
+        if (! $this->isAllday()) {
+            return $end;
+        }
+        return $start + intdiv(max(0, $end - $start), 86400) * 86400;
     }
 
     /** Seconds after UTC midnight; all-day events use date semantics. */
