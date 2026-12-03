@@ -208,6 +208,10 @@ class Tracker_Field_Category extends \Tracker\Field\AbstractItemField implements
             $value = implode(',', $selected);
         }
 
+        if ($this->getItemId() && (isset($requestData[$key]) || isset($requestData["cat_managed_$key"]))) {
+            $value = $this->keepUnremovableCategories($value, $categories);
+        }
+
         $selected_categories = explode(',', $value);
 
         if (! empty($selected)) {
@@ -403,6 +407,29 @@ class Tracker_Field_Category extends \Tracker\Field\AbstractItemField implements
             $info = $categlib->get_category($item);
             return $info['name'];
         });
+    }
+
+    /**
+     * Categories the user may not remove are rendered disabled so the browser does not submit them,
+     * which would otherwise blank the field value even though the item stays categorized.
+     *
+     * @param string $value comma separated category ids from the request
+     * @param array $categories applicable categories for this field
+     * @return string
+     */
+    private function keepUnremovableCategories($value, $categories)
+    {
+        $requested = array_filter(explode(',', $value));
+        $existing = array_intersect($this->getCategories($this->getItemId()), $this->getIds($categories));
+
+        foreach (array_diff($existing, $requested) as $categId) {
+            $perms = Perms::get(['type' => 'category', 'object' => $categId]);
+            if (! $perms->remove_object) {
+                $requested[] = $categId;
+            }
+        }
+
+        return implode(',', array_unique($requested));
     }
 
     private function getIds($categories)

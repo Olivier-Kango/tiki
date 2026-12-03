@@ -231,17 +231,20 @@ class Tracker_Field_GroupSelector extends \Tracker\Field\AbstractItemField imple
             if (empty($creators)) {
                 $creators = [$user];
             }
-            $ginfo = TikiLib::lib('user')->get_group_info($value);
-            if ($this->getOption('unassign') && $oldValue) {
-                $oldginfo = TikiLib::lib('user')->get_group_info($oldValue);
+            $userlib = TikiLib::lib('user');
+            $ginfo = $value ? $userlib->get_group_info($value) : [];
+            $unassignOld = $this->getOption('unassign') && $oldValue && $oldValue !== $value;
+            if ($unassignOld) {
+                $oldGroupInfo = $userlib->get_group_info($oldValue);
+                $unassignOld = ! empty($oldGroupInfo) && $oldGroupInfo['userChoice'] == 'y';
             }
             foreach ($creators as $creator) {
-                if ($ginfo['userChoice'] == 'y') {
-                    TikiLib::lib('user')->assign_user_to_group($creator, $value);
-                    TikiLib::lib('user')->set_default_group($creator, $value);
+                if (! empty($ginfo) && $ginfo['userChoice'] == 'y') {
+                    $userlib->assign_user_to_group($creator, $value);
+                    $userlib->set_default_group($creator, $value);
                 }
-                if ($this->getOption('unassign') && $oldValue && $oldginfo['userChoice'] == 'y') {
-                    TikiLib::lib('user')->remove_user_from_group($creator, $oldValue);
+                if ($unassignOld) {
+                    $userlib->remove_user_from_group($creator, $oldValue);
                 }
             }
         }
@@ -271,6 +274,103 @@ class Tracker_Field_GroupSelector extends \Tracker\Field\AbstractItemField imple
         return [
             'value' => $value,
         ];
+    }
+
+    /**
+     * Keeps "Assign to the group" fields of user tracker items in sync when group membership
+     * is changed elsewhere (e.g. admin users UI). Bound to tiki.user.groupjoin and tiki.user.groupleave.
+     *
+     * @param array $args event arguments
+     * @param string $event event name
+     */
+    public static function syncUserGroupFields($args, $event)
+    {
+        if (empty($args['object']) || empty($args['group'])) {
+            return;
+        }
+
+        $login = $args['object'];
+        $group = $args['group'];
+        $joined = $event === 'tiki.user.groupjoin';
+
+        $trklib = TikiLib::lib('trk');
+        $userlib = TikiLib::lib('user');
+
+        $userTrackers = TikiDb::get()->fetchMap(
+            'SELECT DISTINCT `usersTrackerId`, `usersFieldId` FROM `users_groups` WHERE `usersTrackerId` > 0 AND `usersFieldId` > 0'
+        );
+
+        foreach ($userTrackers as $trackerId => $userFieldId) {
+            $itemId = $trklib->get_item_id($trackerId, $userFieldId, $login);
+            $definition = Tracker_Definition::get($trackerId);
+            if (! $itemId || ! $definition) {
+                continue;
+            }
+
+            $changed = false;
+            foreach ($definition->getFields() as $field) {
+                if ($field['type'] !== 'g' || empty($field['options_map']['assign'])) {
+                    continue;
+                }
+
+                $candidates = self::getFilterGroups($field['options_map']);
+                if ($candidates !== null && ! in_array($group, $candidates)) {
+                    continue;
+                }
+
+                $current = $trklib->get_item_value($trackerId, $itemId, $field['fieldId'], false);
+
+                if ($joined) {
+                    $newValue = $group;
+                } elseif ($current === $group) {
+                    $remaining = $userlib->get_user_groups($login);
+                    if ($candidates !== null) {
+                        $remaining = array_intersect($remaining, $candidates);
+                    }
+                    $remaining = array_values(array_diff($remaining, [$group, 'Anonymous', 'Registered']));
+                    $newValue = $remaining[0] ?? '';
+                } else {
+                    continue;
+                }
+
+                if ($newValue !== $current) {
+                    $trklib->modify_field($itemId, $field['fieldId'], $newValue);
+                    $changed = true;
+                }
+            }
+
+            if ($changed) {
+                TikiLib::lib('cache')->invalidate('trackerItemLabel' . $itemId);
+                TikiLib::lib('unifiedsearch')->invalidateObject('trackeritem', $itemId);
+            }
+        }
+    }
+
+    /**
+     * @param array $options field options_map
+     * @return array|null groups the field can hold, null when not limited by a group filter
+     */
+    private static function getFilterGroups(array $options)
+    {
+        $groupId = $options['groupId'] ?? '';
+        if (empty($groupId)) {
+            return null;
+        }
+
+        $userlib = TikiLib::lib('user');
+        if (ctype_digit((string) $groupId)) {
+            $groupInfo = $userlib->get_groupId_info($groupId);
+        } elseif ($userlib->group_exists($groupId)) {
+            $groupInfo = $userlib->get_group_info($groupId);
+        } else {
+            return [];
+        }
+
+        if (empty($groupInfo['groupName'])) {
+            return [];
+        }
+
+        return $userlib->get_including_groups($groupInfo['groupName'], ! empty($options['groupIdRecursive']) ? 'y' : 'n');
     }
 
     public function getDocumentPart(Search_Type_Factory_Interface $typeFactory)

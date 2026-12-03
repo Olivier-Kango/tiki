@@ -151,6 +151,10 @@ function tiki_setup_events()
         if ($prefs['trackerfield_category'] == 'y') {
             $events->bind('tiki.object.categorized', ['Tracker_Field_Category', 'syncCategoryFields']);
         }
+        if ($prefs['trackerfield_groupselector'] == 'y' && $prefs['userTracker'] == 'y') {
+            $events->bind('tiki.user.groupjoin', ['Tracker_Field_GroupSelector', 'syncUserGroupFields']);
+            $events->bind('tiki.user.groupleave', ['Tracker_Field_GroupSelector', 'syncUserGroupFields']);
+        }
 
         $events->bind('tiki.trackeritem.save', $defer('trk', 'update_tracker_summary'));
         $events->bind('tiki.trackeritem.save', $defer('trk', 'invalidate_item_cache'));
