@@ -925,6 +925,7 @@ function wikiplugin_tracker($data, $params)
             return;
         }
         $editLockHeld = false;
+        $overridden = false;
         if (! empty($itemId) && isset($itemObject) && $itemObject->canModify() && $prefs['feature_warn_on_edit'] == 'y') {
             $isPost = ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST';
             if (! $isPost || $thisIsThePlugin) {
@@ -1964,6 +1965,10 @@ function wikiplugin_tracker($data, $params)
         }
         $back .= smarty_function_ticket([], $smarty->getEmptyInternalTemplate());
         $back .= '<input type="hidden" name="iTRACKER" value="' . $iTRACKER . '" />';
+        // a user who overrode the edit lock chose to overwrite concurrent changes, so no version check for them
+        if (! empty($itemId) && ! empty($item_info) && is_null($transactionName) && ! $overridden) {
+            $back .= '<span class="d-none" data-tracker-item-id="' . (int) $itemId . '" data-tracker-item-version="' . (int) $trklib->last_log_version($itemId) . '"></span>';
+        }
         if (isset($_REQUEST['page'])) {
             $back .= '<input type="hidden" name="page" value="' . $_REQUEST["page"] . '" />';
         }

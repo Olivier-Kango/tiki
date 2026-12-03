@@ -79,6 +79,10 @@
                 {/if}
                 <input type="hidden" name="itemId" value="{$itemId|escape}">
                 <input type="hidden" name="trackerId" value="{$trackerId|escape}">
+                {* a user who overrode the edit lock chose to overwrite concurrent changes, so no version check for them *}
+                {if empty($conflictoverride)}
+                    <span class="d-none" data-tracker-item-id="{$itemId|escape}" data-tracker-item-version="{$itemVersion|escape}"></span>
+                {/if}
                 {foreach from=$forced key=permName item=value}
                     <input type="hidden" name="forced~{$permName|escape}" value="{$value|escape}">
                 {/foreach}

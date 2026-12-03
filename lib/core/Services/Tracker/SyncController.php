@@ -335,6 +335,8 @@ class Services_Tracker_SyncController
         $syncInfo = $definition->getSyncInformation();
 
         $item['fields'] = $this->exportFields($item['fields'], $remoteDefinition, $definition);
+        // a user editing the remote item holds an edit lock that an API client cannot release
+        $item['conflictoverride'] = 1;
 
         $client = new Services_ApiClient($syncInfo['provider']);
         $client->post($client->route('trackeritems-update', ['trackerId' => $syncInfo['source'], 'itemId' => $item['fields']['syncSource']]), $item);

@@ -96,6 +96,10 @@ class APIWriter
                     }
                     if (! empty($this->config['update_url'])) {
                         $url = str_replace('#id', $id, $this->config['update_url']);
+                        if (preg_match('#trackers/\d+/items/\d+/?($|[?&])#', $url)) {
+                            // Tiki item update endpoint: a user editing the remote item holds an edit lock that an API client cannot release
+                            $url .= (str_contains($url, '?') ? '&' : '?') . 'conflictoverride=1';
+                        }
                         $method = strtolower($this->config['update_method'] ?? 'patch');
                         $formatted_row = $this->formatRow(@$this->config['update_format'], $columns, $row);
                         $result = $this->sendApiRequest($url, $method, $formatted_row, $user);

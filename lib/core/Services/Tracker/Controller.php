@@ -1441,6 +1441,7 @@ class Services_Tracker_Controller
                     $util = new Services_Utilities();
                     $util->setTicket();
                     $return['nextTicket'] = $util->getTicket();
+                    $return['itemVersion'] = (int) TikiLib::lib('trk')->last_log_version($itemId);
 
                     return $return;
                 } elseif ($access->is_xml_http_request()) {
@@ -1541,6 +1542,7 @@ class Services_Tracker_Controller
             'commentTitle' => tr('Comment for edit #%0', $version),
             'MAX_COMMENT_DATA_LENGTH' => TikiLib::lib('comments')::MAX_COMMENT_DATA_LENGTH,
             'MAX_COMMENT_TITLE_LENGTH' => TikiLib::lib('comments')::MAX_COMMENT_TITLE_LENGTH,
+            'itemVersion' => (int) TikiLib::lib('trk')->last_log_version($itemId),
         ];
     }
 
@@ -1886,7 +1888,47 @@ class Services_Tracker_Controller
             'field' => $processed,
             'mode' => $mode,
             'listMode' => $listMode,
-            'itemId' => $itemId
+            'itemId' => $itemId,
+            'itemVersion' => $itemId ? (int) TikiLib::lib('trk')->last_log_version($itemId) : null,
+        ];
+    }
+
+    /**
+     * Current version of a tracker item, so edit forms can detect changes saved since they were loaded
+     *
+     * @param JitFilter $input
+     * @return array
+     * @throws Services_Exception_Denied
+     * @throws Services_Exception_NotFound
+     */
+    public function action_item_version($input)
+    {
+        $itemId = $input->itemId->int();
+        $trklib = TikiLib::lib('trk');
+
+        $itemInfo = $itemId ? $trklib->get_tracker_item($itemId) : null;
+        if (! $itemInfo) {
+            throw new Services_Exception_NotFound();
+        }
+        if (! Tracker_Item::fromInfo($itemInfo)->canView()) {
+            throw new Services_Exception_Denied();
+        }
+
+        $version = (int) $trklib->last_log_version($itemId);
+        $message = '';
+        if ($version !== $input->version->int()) {
+            $message = tr(
+                'This item was changed by %0 on %1, after you opened it for editing. Your changes have not been saved, so that you do not overwrite theirs. Copy your changes somewhere safe, reload the page to get the latest data, then make your edits again.',
+                TikiLib::lib('user')->clean_user($itemInfo['lastModifBy']),
+                TikiLib::lib('tiki')->get_short_datetime($itemInfo['lastModif'])
+            );
+        }
+
+        return [
+            'itemId' => $itemId,
+            'version' => $version,
+            'changed' => $message !== '',
+            'message' => $message,
         ];
     }
 
